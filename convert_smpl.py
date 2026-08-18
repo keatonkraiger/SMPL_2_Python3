@@ -17,22 +17,24 @@ def init_sources():
             "female": None,
             "neutral": None,
         },
-        "smplx": {      # smplx_locked_head.tar.bz2 and NPZ zip
+        "smplx": {      # smplx_lockedhead_20230207.zip (NPZ) and/or smplx_locked_head.tar.bz2 (PKL+NPZ)
             "male_pkl": None,
             "male_npz": None,
             "female_pkl": None,
             "female_npz": None,
             "neutral_pkl": None,
             "neutral_npz": None,
-            "source": None,    # 'tar' or 'npz-only'
         },
-        "smplh": {      
-            "male": None,
-            "female": None,
-            "is_premerged": False,
-            "source": None,
+        "smplh": {
+            # smplx.zip → smplx/smplh/SMPLH_{MALE,FEMALE}.pkl (16 betas, no neutral)
+            "male_pkl": None,
+            "female_pkl": None,
+            # smplh_300.zip → smplh/SMPLH_{MALE,FEMALE,NEUTRAL}.npz (300 betas, includes neutral)
+            "male_npz": None,
+            "female_npz": None,
+            "neutral_npz": None,
         },
-        "mano": {      
+        "mano": {
             "left": None,
             "right": None,
         },
@@ -91,14 +93,12 @@ def detect_models(extract_root: Path, sources: dict):
             sources["smpl"]["neutral"] = path
             continue
 
-        # SMPLX TAR (full)
+        # SMPLX TAR (full, ships both .pkl and .npz per gender)
         if (
             (rel.endswith("model.pkl") or rel.endswith("model.npz"))
             and "smplx_locked_head" in rel
             and any(g in rel for g in ("/male/", "/female/", "/neutral/"))
         ):
-            sources["smplx"]["source"] = "tar"
-
             # assign by gender + extension
             if "/male/" in rel:
                 if rel.endswith("model.pkl"): sources["smplx"]["male_pkl"] = path
@@ -116,22 +116,25 @@ def detect_models(extract_root: Path, sources: dict):
 
         # SMPLX NPZ-only (zip)
         if "models_lockedhead/smplx" in rel and rel.endswith(".npz"):
-            if sources["smplx"]["source"] != "tar":
-                sources["smplx"]["source"] = "npz-only"
             fname = path.name.lower()
             if "male" in fname: sources["smplx"]["male_npz"] = path
             elif "female" in fname: sources["smplx"]["female_npz"] = path
             elif "neutral" in fname: sources["smplx"]["neutral_npz"] = path
             continue
 
-        # SMPLH (ONLY FROM smplx.zip)
-        if "smplx/smplh" in rel and path.name.startswith("SMPLH_"):
-            sources["smplh"]["source"] = "premerged"
-            sources["smplh"]["is_premerged"] = True
-            if "smplh_male" in path.name.lower():
-                sources["smplh"]["male"] = path
-            elif "smplh_female" in path.name.lower():
-                sources["smplh"]["female"] = path
+        # SMPLH — pre-merged PKL from smplx.zip (male/female only, 16 betas)
+        if "smplx/smplh" in rel and rel.endswith(".pkl") and path.name.upper().startswith("SMPLH_"):
+            fname = path.name.lower()
+            if "smplh_male" in fname:
+                sources["smplh"]["male_pkl"] = path
+            elif "smplh_female" in fname:
+                sources["smplh"]["female_pkl"] = path
+            continue
+
+        # SMPLH — 300-beta NPZ release from smplh_300.zip (male/female/neutral)
+        if rel.endswith(".npz") and path.name.upper() in ("SMPLH_MALE.NPZ", "SMPLH_FEMALE.NPZ", "SMPLH_NEUTRAL.NPZ"):
+            gender = path.stem.split("_")[1].lower()
+            sources["smplh"][f"{gender}_npz"] = path
             continue
 
         # SMPLH TAR BODY MODELS (for MERGE ONLY)
@@ -152,18 +155,6 @@ def detect_models(extract_root: Path, sources: dict):
             sources["mano"]["right"] = path
             continue
 
-    # Resolve SMPLX source
-    smplx = sources["smplx"]
-    if any([
-        smplx["male_pkl"], smplx["female_pkl"], smplx["neutral_pkl"],
-    ]):
-        smplx["source"] = "tar"
-    elif any([smplx["male_npz"], smplx["female_npz"], smplx["neutral_npz"]]):
-        if not smplx["source"]:
-            smplx["source"] = "npz-only"
-    else:
-        smplx["source"] = None
-
     return sources
 
 def load_model(path):
@@ -178,6 +169,7 @@ def load_model(path):
 def sanitize(data, convert_csc_matrix=False):
     """Clean SMPL-family metadata."""
     out = {}
+
     for k, v in data.items():
         if isinstance(v, Ch):
             v = v.r 
@@ -214,14 +206,21 @@ def save_model(obj, outpath, save_npz):
         with open(outpath, "wb") as f:
             pickle.dump(obj, f)
     print(f"  ✓ Saved → {outpath}")
-    
-def merge_mano_smplh(smplh_body_path, mano_left, mano_right, out_path):
-    """Merge MANO hands into SMPLH body model and save."""
-    print(f"   → Merging MANO+SMPLH: {out_path.name}")
 
-    body = load_model(smplh_body_path)
-    left = load_model(mano_left)
-    right = load_model(mano_right)
+def write_variants(data, out_dir, base_name, args):
+    """Save a sanitized model dict as .pkl and/or .npz, per --format."""
+    if args.format in ("pkl", "both"):
+        save_model(data, out_dir / f"{base_name}.pkl", save_npz=False)
+    if args.format in ("npz", "both"):
+        save_model(data, out_dir / f"{base_name}.npz", save_npz=True)
+
+def merge_mano_smplh(smplh_body_path, mano_left, mano_right, out_dir, base_name, args):
+    """Merge MANO hands into SMPLH body model and save."""
+    print(f"   → Merging MANO+SMPLH: {base_name}")
+
+    body = sanitize(load_model(smplh_body_path), args.convert_csc_matrix)
+    left = sanitize(load_model(mano_left), args.convert_csc_matrix)
+    right = sanitize(load_model(mano_right), args.convert_csc_matrix)
 
     # drop any old hand keys
     for k in list(body.keys()):
@@ -236,102 +235,110 @@ def merge_mano_smplh(smplh_body_path, mano_left, mano_right, out_path):
     body["hands_meanl"] = left["hands_mean"]
     body["hands_meanr"] = right["hands_mean"]
 
-    save_model(body, out_path, save_npz=False)  
+    write_variants(body, out_dir, base_name, args)
 
 def write_smpl_models(sources, out_root, args):
     """Write canonical SMPL if found."""
     smpl = sources["smpl"]
-    for gender, path in smpl.items():
-        if gender == "all": continue
-        if path is None: continue
+    main_dir = out_root/"smpl"
 
+    found_any = False
+    for gender, path in smpl.items():
+        if path is None:
+            continue
+        found_any = True
         data = sanitize(load_model(path), args.convert_csc_matrix)
-        suffix = ".npz" if args.save_as_npz else ".pkl"
-        fname = f"SMPL_{gender.upper()}{suffix}"
-        save_model(data, out_root/"smpl"/fname, args.save_as_npz)
+        write_variants(data, main_dir, f"SMPL_{gender.upper()}", args)
+
+    if not found_any:
+        print("[WARN] No SMPL models detected — skipping. Check SMPL_python_v.1.1.0.zip is in your zips/ folder.")
 
 def write_smplx_models(sources, out_root, args):
-    """Write canonical + alternate SMPLX."""
+    """Write canonical SMPLX models (male/female/neutral).
+
+    Source can be the NPZ-only zip, the PKL+NPZ tar, or both — either way
+    each gender is loaded once (preferring PKL if both are present) and
+    re-saved per --format, so a single source is always enough.
+    """
     smplx = sources["smplx"]
     main_dir = out_root/"smplx"
 
-    def write(path, tag):
-        if path:
-            d = sanitize(load_model(path), args.convert_csc_matrix)
-            suffix = ".npz" if path.suffix.lower()==".npz" and args.save_as_npz else ".pkl"
-            out = main_dir/f"SMPLX_{tag.upper()}{suffix}"
-            save_model(d, out, args.save_as_npz)
+    found_any = False
+    for gender in ("male", "female", "neutral"):
+        path = smplx.get(f"{gender}_pkl") or smplx.get(f"{gender}_npz")
+        if path is None:
+            continue
+        found_any = True
+        d = sanitize(load_model(path), args.convert_csc_matrix)
+        write_variants(d, main_dir, f"SMPLX_{gender.upper()}", args)
 
-    src = smplx["source"]
-    if src=="tar":
-        print("[INFO] SMPLX source: TAR (locked_head.tar.bz2)")
-        write(smplx["male_pkl"], "male")
-        write(smplx["male_npz"], "male")
-        write(smplx["female_pkl"], "female")
-        write(smplx["female_npz"], "female")
-        write(smplx["neutral_pkl"], "neutral")
-        write(smplx["neutral_npz"], "neutral")
-
-    elif src=="npz-only":
-        print("[INFO] SMPLX source: NPZ-only zip")
-        for key in ["male_npz","female_npz","neutral_npz"]:
-            path = smplx[key]
-            if path:
-                d = sanitize(load_model(path), args.convert_csc_matrix)
-                suffix = ".npz" if args.save_as_npz else ".pkl"
-                out = main_dir/f"SMPLX_{key.split('_')[0].upper()}{suffix}"
-                save_model(d, out, args.save_as_npz)
-    else:
-        print("[WARN] No SMPLX models detected. Check you downloaded everything correctly.")
+    if not found_any:
+        print("[WARN] No SMPL-X models detected — skipping. Check smplx_lockedhead_20230207.zip "
+              "(or smplx_locked_head.tar.bz2) is in your zips/ folder.")
 
 def write_smplh_models(sources, out_root, args):
-    """Write canonical SMPLH from smplx.zip."""
+    """Write canonical SMPLH models.
+
+    Prefers the 300-beta NPZ release (smplh_300.zip) since it's the only
+    source that includes neutral; falls back to the smplx.zip PKL release
+    (male/female only, 16 betas) for any gender the NPZ release didn't cover.
+    """
     smplh = sources["smplh"]
     main_dir = out_root/"smplh"
 
-    if smplh["source"] == "premerged":
-        print("[INFO] SMPLH source: pre-merged SMPLH from smplx.zip")
+    found_any = False
+    for gender in ("male", "female", "neutral"):
+        path = smplh.get(f"{gender}_npz") or smplh.get(f"{gender}_pkl")
+        if path is None:
+            continue
+        found_any = True
+        d = sanitize(load_model(path), args.convert_csc_matrix)
+        write_variants(d, main_dir, f"SMPLH_{gender.upper()}", args)
 
-        for gender in ["male","female"]:
-            path = smplh[gender]
-            if path:
-                d = sanitize(load_model(path), args.convert_csc_matrix)
-                suffix = ".npz" if args.save_as_npz else ".pkl"
-                save_model(d, main_dir/f"SMPLH_{gender.upper()}{suffix}", args.save_as_npz)
-    else:
-        print("[INFO] SMPLH (smplx.zip) found. Check you downloaded everything correctly.")
+    if not found_any:
+        print("[WARN] No SMPL+H models detected — skipping. Check smplh_300.zip is in your zips/ folder.")
+    elif smplh.get("neutral_npz") is None:
+        print("[INFO] No SMPL+H neutral model found — download smplh_300.zip for a neutral model.")
 
 def write_mano(sources, out_root, args):
     """Save only MANO_LEFT / MANO_RIGHT."""
     mano = sources["mano"]
     main_dir = out_root/"mano"
 
-    for tag in ["left","right"]:
+    found_any = False
+    for tag in ("left", "right"):
         path = mano[tag]
-        if path:
-            d = sanitize(load_model(path), args.convert_csc_matrix)
-            suffix = ".npz" if args.save_as_npz else ".pkl"
-            name = f"MANO_{tag.upper()}{suffix}"
-            save_model(d, main_dir/name, args.save_as_npz)
+        if path is None:
+            continue
+        found_any = True
+        d = sanitize(load_model(path), args.convert_csc_matrix)
+        write_variants(d, main_dir, f"MANO_{tag.upper()}", args)
 
-def perform_merge(sources, out_root):
-    """Merge SMPLH body from smplh.tar.xz + MANO from mano_v1_2."""
+    if not found_any:
+        print("[WARN] No MANO models detected — skipping. Check mano_v1_2.zip is in your zips/ folder.")
 
+def perform_merge(sources, out_root, args):
+    """Merge SMPLH body from smplh.tar.xz + MANO from mano_v1_2, if both are present.
+
+    Runs automatically whenever smplh.tar.xz was included in zips/ — it's the
+    only optional piece here, since MANO is already required for everything
+    else. Produces the 16-beta, AMASS-compatible SMPLH variant, kept separate
+    from smplh/ (which holds the 300-beta smplh_300.zip release) since the
+    two shape spaces aren't interchangeable.
+    """
     body = sources["merge_candidates"]
     mano = sources["mano"]
 
     if not any([body["male_body"], body["female_body"], body["neutral_body"]]):
-        print("[WARN] No SMPLH body models found for merging (smplh.tar.xz). Check you downloaded everything correctly.")
-        return
+        return  # smplh.tar.xz wasn't downloaded — optional, nothing to do
 
     if not (mano["left"] and mano["right"]):
-        print("[WARN] Missing MANO_LEFT and/or MANO_RIGHT, cannot merge.")
+        print("[INFO] smplh.tar.xz found but mano_v1_2.zip wasn't — skipping AMASS-compatible SMPLH merge.")
         return
 
-    print("\n=== MERGING SMPLH + MANO ===")
+    print("\n=== MERGING SMPLH + MANO (16-beta, AMASS-compatible) ===")
 
-    merged_dir = out_root / "smplh_merged"
-    merged_dir.mkdir(parents=True, exist_ok=True)
+    merged_dir = out_root / "smplh" / "amass_16betas"
 
     mapping = {
         "male_body":    "male",
@@ -342,23 +349,26 @@ def perform_merge(sources, out_root):
     for key, body_path in body.items():
         if body_path is None:
             continue
-        gender = mapping[key]  
-        out_path = merged_dir / f"SMPLH_{gender.upper()}.pkl"
+        gender = mapping[key]
         merge_mano_smplh(
             smplh_body_path=body_path,
             mano_left=mano["left"],
             mano_right=mano["right"],
-            out_path=out_path
+            out_dir=merged_dir,
+            base_name=f"SMPLH_{gender.upper()}",
+            args=args,
         )
         
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--zips_path", type=str, default="zips",
                         help="Folder containing downloaded model zips/tars")
-    parser.add_argument("--output_path", type=str, default="models")
+    parser.add_argument("--output_path", type=str, default="body_models")
     parser.add_argument("--convert_csc_matrix", action="store_true")
-    parser.add_argument("--save_as_npz", action="store_true")
-    parser.add_argument("--merge_mano", action="store_true")
+    parser.add_argument("--format", choices=["pkl", "npz", "both"], default="both",
+                        help="Output format(s) to save each model as (default: both)")
+    parser.add_argument("--clean", action="store_true",
+                        help="Delete any previously-extracted archives and re-extract from scratch")
 
     args = parser.parse_args()
 
@@ -366,16 +376,18 @@ if __name__ == "__main__":
     out_root = Path(args.output_path)
     extract_root = zips_dir/"_unpacked"
 
-    if extract_root.exists():
-        shutil.rmtree(extract_root)
-        extract_root.mkdir(parents=True, exist_ok=True)
-    else:
-        extract_root.mkdir(parents=True, exist_ok=True)
+    if not zips_dir.exists() or not any(p.is_file() for p in zips_dir.iterdir()):
+        print(f"[ERROR] No archives found in {zips_dir}/. Download the zip/tar files listed in the "
+              f"README and place them there before running this script.")
+        raise SystemExit(1)
 
+    if args.clean and extract_root.exists():
+        shutil.rmtree(extract_root)
+    extract_root.mkdir(parents=True, exist_ok=True)
 
     print("\n=== SMPL FAMILY CONVERSION ===\n")
 
-    for arch in zips_dir.iterdir():
+    for arch in sorted(zips_dir.iterdir()):
         if arch.is_file():
             extract_archive(arch, extract_root)
 
@@ -395,9 +407,8 @@ if __name__ == "__main__":
     write_smplh_models(sources, out_root, args)
     write_mano(sources, out_root, args)
 
-    # Perform merge if requested
-    if args.merge_mano:
-        perform_merge(sources, out_root)
+    # Auto-merges SMPLH (smplh.tar.xz) + MANO hands if smplh.tar.xz was found; no-ops otherwise
+    perform_merge(sources, out_root, args)
 
     print("\n=== DONE ===")
     print(f"Models written to: {out_root}")

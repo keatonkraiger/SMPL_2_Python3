@@ -54,10 +54,8 @@ def validate_model(model_dict, path: Path):
         
         if 'csc_matrix' in type(v).__name__:
             continue
-        
-        breakpoint()
-        
-        # Other tpye, track number
+
+        # Other type, track number
         t = type(v).__name__
         types[t] = types.get(t, 0) + 1
         count += 1
@@ -70,7 +68,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--models_path",
         type=str,
-        default='models',
+        default='body_models',
         help="Path to the directory containing the converted models.",
     )
     args = parser.parse_args()

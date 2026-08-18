@@ -1,45 +1,22 @@
-# SMPL Models to Python 3 Converter
+# SMPL Family → Python 3
 
-Download links and conversion scripts for SMPL-family of models (SMPL, SMPLX, SMPLH/MANO). Removes Python 2/Chumpy dependencies and makes them compatible with Python 3 so you can directly load them with Numpy/Pickle. The output is created in the format expected by [smplx package](https://github.com/vchoutas/smplx/tree/main), [aitviewer](https://github.com/eth-ait/aitviewer), and similar packages.
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
+[![chumpy](https://img.shields.io/badge/chumpy-not%20required%20to%20use%20output-brightgreen)](#)
+[![models](https://img.shields.io/badge/models-SMPL%20%7C%20SMPL--X%20%7C%20SMPL%2BH%20%7C%20MANO-orange)](#)
 
-```
-├── smpl
-│   ├── SMPL_FEMALE.pkl
-│   └── SMPL_MALE.pkl
-│   └── SMPL_NEUTRAL.pkl
-├── smplh
-│   ├── SMPLH_FEMALE.pkl
-│   └── SMPLH_MALE.pkl
-├── mano
-|   ├── MANO_RIGHT.pkl
-|   └── MANO_LEFT.pkl
-└── smplx
-    ├── SMPLX_FEMALE.pkl
-    ├── SMPLX_FEMALE.npz
-    ├── SMPLX_MALE.pkl
-    ├── SMPLX_MALE.npz
-    ├── SMPLX_NEUTRAL.pkl
-    └── SMPLX_NEUTRAL.npz
-```
+Converts the official SMPL, SMPL-X, SMPL+H, and MANO downloads into plain `.pkl` / `.npz` files — no Chumpy, no Python 2, ready to `pickle.load` or `numpy.load` directly. Output matches the layout expected by [smplx](https://github.com/vchoutas/smplx), [aitviewer](https://github.com/eth-ait/aitviewer), and similar packages.
 
-## Requirements 
+## 1. Download the models
 
-This script was tested with Python 3.11.13. You should download this repo and install the required packages using pip:
+You'll need free accounts on the [SMPL](https://smpl.is.tue.mpg.de/), [SMPL-X](https://smpl-x.is.tue.mpg.de/), and [MANO](https://mano.is.tue.mpg.de/) sites and must accept each license to download. Grab these four files and drop them — **unmodified, still zipped** — into a `zips/` folder in the repo root:
 
-```bash
-git clone https://github.com/keatonkraiger/SMPL_to_python3.git
-cd SMPL_to_python3
-pip install -r requirements.txt
-``` 
+| Model | Get this exact download | Save as |
+|---|---|---|
+| **SMPL** | ["Download version 1.1.0 for Python 2.7 (female/male/neutral, 300 shape PCs)"](https://download.is.tue.mpg.de/download.php?domain=smpl&sfile=SMPL_python_v.1.1.0.zip) | `SMPL_python_v.1.1.0.zip` |
+| **SMPL-X** | ["Download SMPL-X with removed head bun (NPZ, 392 MB)"](https://download.is.tue.mpg.de/download.php?domain=smplx&sfile=smplx_lockedhead_20230207.zip) | `smplx_lockedhead_20230207.zip` |
+| **SMPL+H** | ["Full SMPL+H model version with 300 shape components"](https://download.is.tue.mpg.de/download.php?domain=mano&sfile=smplh_300.zip) | `smplh_300.zip` |
+| **MANO** | ["Models & Code"](https://download.is.tue.mpg.de/download.php?domain=mano&resume=1&sfile=mano_v1_2.zip) | `mano_v1_2.zip` |
 
-## Downloads 
-To download all of the SMPL-family models, follow these steps:
-
-1. Download the **SMPL v1.1.0** files from [SMPL Website](https://download.is.tue.mpg.de/download.php?domain=smpl&sfile=SMPL_python_v.1.1.0.zip) 
-2. Download the **SMPLX with removed head bun** (I do the NPZ+PKL) from the [SMPLX Website](https://download.is.tue.mpg.de/download.php?domain=smplx&sfile=smplx_locked_head.tar.bz2) 
-3. Download the **SMPLH model** ("version ready to load by the smplx python package") from the [MANO Website](https://download.is.tue.mpg.de/download.php?domain=mano&sfile=smplx.zip)
-4.  Download **MANO** ("Models & Code") from the [MANO Website](https://download.is.tue.mpg.de/download.php?domain=mano&resume=1&sfile=mano_v1_2.zip) 
-5. Place each downloaded zip file in the `zips/` folder. It should look like this:
 ```
 SMPL_to_python3/
 ├── convert_smpl.py
@@ -47,90 +24,120 @@ SMPL_to_python3/
 ├── requirements.txt
 ├── test.py
 └── zips/
-    ├── mano_v1_2.zip # MANO
-    ├── SMPL_python_v.1.1.0.zip # SMPL
-    ├── smplx_lock_head.tar.bz2 # SMPLX with NPZ+PKL
-    ├── smplx.zip # SMPLH, why they named it this I have no idea
-    ├── ...
-    ├── smplx_lockedhead_20230207.zip # optional SMPLX with only NPZ
-    └── smplh.tar.xz # optional Extended SMPL+H used for manual merging
-```
-   
-**Merging SMPL+H and MANO:**
-The SMPLH model version ready to load by the smplx python package (from the [MANO Website](https://download.is.tue.mpg.de/download.php?domain=mano&sfile=smplx.zip)) already has MANO merged in. If you download that you do not need to perform the merging. If you still want to do the merging or need access to the neutral model, you should download SMPLH ("Extended SMPL+H model used in AMASS project") from the [MANO Website](https://download.is.tue.mpg.de/download.php?domain=mano&resume=1&sfile=smplh.tar.xz) and use the `--merge_mano` flag when running the conversion script.
-
-## Converting the Models
-To convert the models to Python 3 compatible files, run the following:
-```bash
-python convert_smpl.py  
+    ├── SMPL_python_v.1.1.0.zip
+    ├── smplx_lockedhead_20230207.zip
+    ├── smplh_300.zip
+    ├── mano_v1_2.zip
+    └── smplh.tar.xz            # optional, see below
 ```
 
-Some options you can use:
-- `--zips_path`: Path to the directory containing the downloaded zip files. Default is `zips`.
-- `--output_path`: Path to the directory where the converted models will be saved. Default is `models`.
-- `--merge_mano`: Inclusion will merge the MANO and SMPL+H models
-- `--convert_csc_matrix`: Inclusion will convert the Scipy sparse csc_matrix to a dense numpy array.
-- `--save_as_npz`: Inclusion will save the output files as `.npz` instead of `.pkl`. Default is saving as `.pkl`.
+Missing one? That's fine — the script converts whatever it finds and skips the rest with a warning.
 
-You can test the conversions with:
+## 2. Set up the environment
+
+Tested on Python 3.11. No conda needed — the bundled `chumpy/` package (already patched for Python 3 / modern NumPy) is loaded straight from this repo.
 
 ```bash
-python test.py --models_path models
+git clone https://github.com/keatonkraiger/SMPL_2_Python3.git
+cd SMPL_to_python3
+
+python3 -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
+
+pip install -r requirements.txt
 ```
 
-### Modifying the Chumpy Source Code 
-
-**Only do this if the provided chumpy code in the `chumpy/` folder does not work for you. You should also remove the `chumpy/` folder.**
-
-Because Chumpy is now abandoned (and was never really that useful), there are a few things that will go wrong when trying to open the SMPL models. Luckily, the modifications needed to the Chumpy source code are minimal. First install Chumpy via pip:
+## 3. Convert
 
 ```bash
-pip install chumpy==0.70 
+python convert_smpl.py
 ```
 
-1. Locate the Chumpy installation directory. You can find it by running the following command in Python:
+Extracts everything in `zips/` and writes converted models to `body_models/`:
+
+```
+body_models/
+├── smpl/
+│   ├── SMPL_MALE.pkl / .npz
+│   ├── SMPL_FEMALE.pkl / .npz
+│   └── SMPL_NEUTRAL.pkl / .npz
+├── smplx/
+│   ├── SMPLX_MALE.pkl / .npz
+│   ├── SMPLX_FEMALE.pkl / .npz
+│   └── SMPLX_NEUTRAL.pkl / .npz
+├── smplh/
+│   ├── SMPLH_MALE.pkl / .npz
+│   ├── SMPLH_FEMALE.pkl / .npz
+│   ├── SMPLH_NEUTRAL.pkl / .npz
+│   └── amass_16betas/          # only if smplh.tar.xz was provided, see below
+└── mano/
+    ├── MANO_LEFT.pkl / .npz
+    └── MANO_RIGHT.pkl / .npz
+```
+
+If `smplh.tar.xz` is in `zips/`, the AMASS-compatible 16-beta SMPLH ([see below](#smplh--mano--the-fine-print)) is built automatically too — no extra flag needed.
+
+Useful flags:
+
+| Flag | Default | Effect |
+|---|---|---|
+| `--zips_path` | `zips` | Folder containing the downloaded archives |
+| `--output_path` | `body_models` | Where converted models are written |
+| `--format` | `both` | `pkl`, `npz`, or `both` |
+| `--convert_csc_matrix` | off | Densify any leftover scipy sparse matrices into plain float32 arrays |
+| `--clean` | off | Wipe the cached extraction and re-extract everything from scratch |
+
+## 4. Test
+
+```bash
+python test.py --models_path body_models
+```
+
+Loads every `.pkl`/`.npz` under `body_models/` and checks it's a well-formed dict of plain numeric arrays.
+
+---
+
+### SMPLH + MANO — the fine print
+
+The MANO/SMPL+H download page lists three different SMPL+H packages, which is easy to mix up:
+
+| File | Betas | Genders | Hands included? | Use it for... |
+|---|---|---|---|---|
+| **`smplh_300.zip`** ✅ recommended | 300 | M / F / N | Yes | Everything — this is what step 1 above uses. |
+| `smplx.zip` ("ready to load by the smplx package") | 16 | M / F only | Yes | Nothing new — `smplh_300.zip` is a strict upgrade, unless you specifically need the legacy 16-beta pkl format. |
+| `smplh.tar.xz` ("Extended SMPL+H, used in AMASS") | 16 | M / F / N | **No** — bare bodies only | Reproducing **AMASS** mocap exactly, which was fit with this specific 16-beta shape space. |
+
+If you need the AMASS-exact 16-beta variant: download [`smplh.tar.xz`](https://download.is.tue.mpg.de/download.php?domain=mano&resume=1&sfile=smplh.tar.xz) and drop it in `zips/`. The next time you run `convert_smpl.py`, it's automatically merged with the MANO hands you already downloaded and written to `body_models/smplh/amass_16betas/`, kept separate since the shape space isn't compatible with the 300-beta files.
+
+### Troubleshooting: modifying Chumpy source yourself
+
+**Only do this if the bundled `chumpy/` folder doesn't work for you.** If you go this route, delete the bundled `chumpy/` folder and install the PyPI version instead:
+
+```bash
+pip install chumpy==0.70
+```
+
+1. Find where it installed:
    ```python
    import chumpy
    print(chumpy.__file__)
    ```
-   If you can't even import chumpy, there may be an `AttributeError` that tells you where it is installed.
-2. Make the following changes:
-   1. In `path/to/chumpy/__init__.py`, change line 11 from:
-      ```python
-      from numpy import bool, int, float, complex, object, unicode, str, nan, inf
-      ```
-      to:
-      ```python
-        #from numpy import bool, int, float, complex, object, unicode, str, nan, inf
-      ```
-    2. In `path/to/chumpy/ch.py`, change line 1203 from:
-        ```python
-            def _depends_on(func):
-                want_out = 'out' in inspect.getargspec(func).args
-        ```
-        to:
-        ```python
-            def _depends_on(func):
-                want_out = 'out' in inspect.getfullargspec(func).args
-        ```
-        Note: Commenting it out worked as well (i.e `#want_out = ...`).
-
-
-For example, in my case:
-```python
-import chumpy
-print(chumpy.__file__)
-# Output: /home/keaton/miniconda3/lib/python3.11/site-packages/chumpy/__init__.py
-```
-
-Then I made the following modifications:
+2. In `chumpy/__init__.py`, comment out the line:
+   ```python
+   from numpy import bool, int, float, complex, object, unicode, str, nan, inf
+   ```
+3. In `chumpy/ch.py`, change (around line 1203):
+   ```python
+   want_out = 'out' in inspect.getargspec(func).args
+   ```
+   to:
+   ```python
+   want_out = 'out' in inspect.getfullargspec(func).args
+   ```
 
 ![Chumpy's __init__.py modification](assets/init_change.png)
 ![Chumpy's ch.py modification](assets/ch_change.png)
 
-
-
-
 ## Thanks
 
-It would be nice for SMPL to be updated to Python 3 officially and centralized. 
+It would be nice for SMPL to be updated to Python 3 officially and centralized.
