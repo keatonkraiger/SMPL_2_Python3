@@ -116,10 +116,12 @@ def detect_models(extract_root: Path, sources: dict):
 
         # SMPLX NPZ-only (zip)
         if "models_lockedhead/smplx" in rel and rel.endswith(".npz"):
-            fname = path.name.lower()
-            if "male" in fname: sources["smplx"]["male_npz"] = path
-            elif "female" in fname: sources["smplx"]["female_npz"] = path
-            elif "neutral" in fname: sources["smplx"]["neutral_npz"] = path
+            # split on "_" rather than substring-match — "male" is a
+            # substring of "female", so "if 'male' in fname" would
+            # misclassify SMPLX_FEMALE.npz as the male model.
+            gender = path.stem.split("_")[-1].lower()
+            if gender in ("male", "female", "neutral"):
+                sources["smplx"][f"{gender}_npz"] = path
             continue
 
         # SMPLH — pre-merged PKL from smplx.zip (male/female only, 16 betas)
@@ -166,15 +168,28 @@ def load_model(path):
     with open(path, "rb") as f:
         return pickle.load(f, encoding="latin1")
 
-def sanitize(data, convert_csc_matrix=False):
+CONVERSION_FAILURES = []
+
+def sanitize(data):
     """Clean SMPL-family metadata."""
     out = {}
 
     for k, v in data.items():
+        # Stray key some NPZ sources save alongside their real arrays; not
+        # model data, and it collides with the allow_pickle=True we pass
+        # explicitly to np.savez_compressed.
+        if k == "allow_pickle":
+            continue
+
         if isinstance(v, Ch):
-            v = v.r 
-        
-        if convert_csc_matrix and "csc_matrix" in str(type(v)):
+            v = v.r
+
+        # Always densify: scipy sparse matrices (e.g. MANO's J_regressor)
+        # pickle fine, but np.savez round-trips them as a 0-d object array
+        # that smplx's own loader (utils.to_np) can't recognize as sparse —
+        # so the .npz output would silently be unusable. Keeping pkl/npz
+        # consistent is simpler than making sparsity format-dependent.
+        if "csc_matrix" in str(type(v)):
             out[k] = v.toarray().astype(np.float32)
             continue
         if isinstance(v, np.ndarray):
@@ -201,26 +216,35 @@ def sanitize(data, convert_csc_matrix=False):
 def save_model(obj, outpath, save_npz):
     outpath.parent.mkdir(parents=True, exist_ok=True)
     if save_npz:
-        np.savez_compressed(outpath, **obj)
+        # allow_pickle=True is required: some sources (e.g. the SMPL-X NPZ
+        # release) include 0-d object arrays like joint2num/part2num that
+        # np.savez_compressed can't serialize otherwise.
+        np.savez_compressed(outpath, allow_pickle=True, **obj)
     else:
         with open(outpath, "wb") as f:
             pickle.dump(obj, f)
     print(f"  ✓ Saved → {outpath}")
 
-def write_variants(data, out_dir, base_name, args):
-    """Save a sanitized model dict as .pkl and/or .npz, per --format."""
-    if args.format in ("pkl", "both"):
+def write_variants(data, out_dir, base_name, args, force_both=False):
+    """Save a sanitized model dict as .pkl and/or .npz, per --format.
+
+    force_both overrides --format to always write both, regardless of what
+    the user passed — used for SMPL-X, since the official model layout
+    (https://github.com/vchoutas/smplx) always ships both extensions and
+    downstream tools may hardcode either one.
+    """
+    if force_both or args.format in ("pkl", "both"):
         save_model(data, out_dir / f"{base_name}.pkl", save_npz=False)
-    if args.format in ("npz", "both"):
+    if force_both or args.format in ("npz", "both"):
         save_model(data, out_dir / f"{base_name}.npz", save_npz=True)
 
 def merge_mano_smplh(smplh_body_path, mano_left, mano_right, out_dir, base_name, args):
     """Merge MANO hands into SMPLH body model and save."""
     print(f"   → Merging MANO+SMPLH: {base_name}")
 
-    body = sanitize(load_model(smplh_body_path), args.convert_csc_matrix)
-    left = sanitize(load_model(mano_left), args.convert_csc_matrix)
-    right = sanitize(load_model(mano_right), args.convert_csc_matrix)
+    body = sanitize(load_model(smplh_body_path))
+    left = sanitize(load_model(mano_left))
+    right = sanitize(load_model(mano_right))
 
     # drop any old hand keys
     for k in list(body.keys()):
@@ -247,8 +271,12 @@ def write_smpl_models(sources, out_root, args):
         if path is None:
             continue
         found_any = True
-        data = sanitize(load_model(path), args.convert_csc_matrix)
-        write_variants(data, main_dir, f"SMPL_{gender.upper()}", args)
+        try:
+            data = sanitize(load_model(path))
+            write_variants(data, main_dir, f"SMPL_{gender.upper()}", args)
+        except Exception as e:
+            print(f"  ✗ FAILED → smpl/{gender}: {e}")
+            CONVERSION_FAILURES.append(f"smpl/{gender}")
 
     if not found_any:
         print("[WARN] No SMPL models detected — skipping. Check SMPL_python_v.1.1.0.zip is in your zips/ folder.")
@@ -269,8 +297,16 @@ def write_smplx_models(sources, out_root, args):
         if path is None:
             continue
         found_any = True
-        d = sanitize(load_model(path), args.convert_csc_matrix)
-        write_variants(d, main_dir, f"SMPLX_{gender.upper()}", args)
+        try:
+            d = sanitize(load_model(path))
+            # Always write both extensions for SMPL-X, regardless of --format:
+            # the official release ships both, and downstream tools (e.g. the
+            # smplx package's own SMPLX class) default to reading .npz while
+            # others expect .pkl, so both need to exist unconditionally.
+            write_variants(d, main_dir, f"SMPLX_{gender.upper()}", args, force_both=True)
+        except Exception as e:
+            print(f"  ✗ FAILED → smplx/{gender}: {e}")
+            CONVERSION_FAILURES.append(f"smplx/{gender}")
 
     if not found_any:
         print("[WARN] No SMPL-X models detected — skipping. Check smplx_lockedhead_20230207.zip "
@@ -292,8 +328,12 @@ def write_smplh_models(sources, out_root, args):
         if path is None:
             continue
         found_any = True
-        d = sanitize(load_model(path), args.convert_csc_matrix)
-        write_variants(d, main_dir, f"SMPLH_{gender.upper()}", args)
+        try:
+            d = sanitize(load_model(path))
+            write_variants(d, main_dir, f"SMPLH_{gender.upper()}", args)
+        except Exception as e:
+            print(f"  ✗ FAILED → smplh/{gender}: {e}")
+            CONVERSION_FAILURES.append(f"smplh/{gender}")
 
     if not found_any:
         print("[WARN] No SMPL+H models detected — skipping. Check smplh_300.zip is in your zips/ folder.")
@@ -311,11 +351,53 @@ def write_mano(sources, out_root, args):
         if path is None:
             continue
         found_any = True
-        d = sanitize(load_model(path), args.convert_csc_matrix)
-        write_variants(d, main_dir, f"MANO_{tag.upper()}", args)
+        try:
+            d = sanitize(load_model(path))
+            write_variants(d, main_dir, f"MANO_{tag.upper()}", args)
+        except Exception as e:
+            print(f"  ✗ FAILED → mano/{tag}: {e}")
+            CONVERSION_FAILURES.append(f"mano/{tag}")
 
     if not found_any:
         print("[WARN] No MANO models detected — skipping. Check mano_v1_2.zip is in your zips/ folder.")
+
+def write_smplh_amass_native(sources, out_root, args):
+    """Write the raw (un-merged) 16-beta SMPL+H body from smplh.tar.xz.
+
+    This is for AMASS-native loaders like human_body_prior's BodyModel,
+    which reads v_template/f/shapedirs/J_regressor/posedirs/kintree_table/
+    weights directly and handles hand pose as raw axis-angle — it has no
+    concept of MANO's PCA hand components and doesn't need them merged in.
+    Only .npz is written, matching BodyModel's own bm_fname.endswith('.npz')
+    requirement, and it's placed at smplh/<gender>/model.npz to match the
+    path AMASS tutorials expect when support_dir points at body_models/.
+
+    Independent of MANO — unlike perform_merge() below, which produces the
+    smplx-package-compatible merged variant and does need MANO.
+    """
+    body = sources["merge_candidates"]
+
+    if not any([body["male_body"], body["female_body"], body["neutral_body"]]):
+        return  # smplh.tar.xz wasn't downloaded — optional, nothing to do
+
+    print("\n=== WRITING AMASS-NATIVE SMPLH (16-beta, un-merged) ===")
+
+    mapping = {
+        "male_body":    "male",
+        "female_body":  "female",
+        "neutral_body": "neutral",
+    }
+
+    for key, body_path in body.items():
+        if body_path is None:
+            continue
+        gender = mapping[key]
+        try:
+            d = sanitize(load_model(body_path))
+            save_model(d, out_root / "smplh" / gender / "model.npz", save_npz=True)
+        except Exception as e:
+            print(f"  ✗ FAILED → smplh/{gender}/model.npz: {e}")
+            CONVERSION_FAILURES.append(f"smplh/{gender}/model.npz")
 
 def perform_merge(sources, out_root, args):
     """Merge SMPLH body from smplh.tar.xz + MANO from mano_v1_2, if both are present.
@@ -350,21 +432,24 @@ def perform_merge(sources, out_root, args):
         if body_path is None:
             continue
         gender = mapping[key]
-        merge_mano_smplh(
-            smplh_body_path=body_path,
-            mano_left=mano["left"],
-            mano_right=mano["right"],
-            out_dir=merged_dir,
-            base_name=f"SMPLH_{gender.upper()}",
-            args=args,
-        )
+        try:
+            merge_mano_smplh(
+                smplh_body_path=body_path,
+                mano_left=mano["left"],
+                mano_right=mano["right"],
+                out_dir=merged_dir,
+                base_name=f"SMPLH_{gender.upper()}",
+                args=args,
+            )
+        except Exception as e:
+            print(f"  ✗ FAILED → smplh/amass_16betas/{gender}: {e}")
+            CONVERSION_FAILURES.append(f"smplh/amass_16betas/{gender}")
         
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--zips_path", type=str, default="zips",
                         help="Folder containing downloaded model zips/tars")
     parser.add_argument("--output_path", type=str, default="body_models")
-    parser.add_argument("--convert_csc_matrix", action="store_true")
     parser.add_argument("--format", choices=["pkl", "npz", "both"], default="both",
                         help="Output format(s) to save each model as (default: both)")
     parser.add_argument("--clean", action="store_true",
@@ -407,8 +492,17 @@ if __name__ == "__main__":
     write_smplh_models(sources, out_root, args)
     write_mano(sources, out_root, args)
 
-    # Auto-merges SMPLH (smplh.tar.xz) + MANO hands if smplh.tar.xz was found; no-ops otherwise
+    # Both of these run automatically whenever smplh.tar.xz was found in
+    # zips/; no-op otherwise. The native writer only needs smplh.tar.xz;
+    # the merge additionally needs MANO.
+    write_smplh_amass_native(sources, out_root, args)
     perform_merge(sources, out_root, args)
 
     print("\n=== DONE ===")
     print(f"Models written to: {out_root}")
+
+    if CONVERSION_FAILURES:
+        print(f"\n[WARN] {len(CONVERSION_FAILURES)} model(s) failed to convert:")
+        for label in CONVERSION_FAILURES:
+            print(f"  - {label}")
+        raise SystemExit(1)
